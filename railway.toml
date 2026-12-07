@@ -1,0 +1,11 @@
+[build]
+# Use our custom root Dockerfile (not Railway's Nixpacks auto-detection)
+dockerfilePath = "Dockerfile"
+
+[deploy]
+# Railway injects $PORT automatically — our Dockerfile maps it to N8N_PORT
+startCommand = ""
+healthcheckPath = "/healthz"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3

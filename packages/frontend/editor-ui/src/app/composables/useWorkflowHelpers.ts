@@ -1000,8 +1000,11 @@ export function useWorkflowHelpers() {
 			workflowsStore.setWorkflowActiveVersion(workflowData.activeVersion ?? null);
 		}
 
-		// Fetch current version details if versionId exists
-		if (workflowData.versionId) {
+		// Fetch current version details if versionId exists.
+		// Skip in Academy embed mode — the workflow JSON comes from the Academy portal
+		// and may contain a versionId that doesn't exist in n8n's history API.
+		const _isAcademyEmbed = new URLSearchParams(window.location.search).get('source') === 'academy';
+		if (workflowData.versionId && !_isAcademyEmbed) {
 			try {
 				const versionData = await workflowHistoryApi.getWorkflowVersion(
 					rootStore.restApiContext,

@@ -232,12 +232,8 @@ export const routes: RouteRecordRaw[] = [
 			middleware: ['authenticated'],
 		},
 		beforeEnter: (_to, _from, next) => {
-			const templatesStore = useTemplatesStore();
-			if (!templatesStore.hasCustomTemplatesHost) {
-				window.location.href = templatesStore.websiteTemplateRepositoryURL;
-			} else {
-				next();
-			}
+			// Local development: keep templates inside the app instead of redirecting to n8n.io
+			next();
 		},
 	},
 	{
@@ -397,7 +393,25 @@ export const routes: RouteRecordRaw[] = [
 				authenticated: {
 					bypass: () => {
 						const settingsStore = useSettingsStore();
-						return settingsStore.isPreviewMode;
+						// Allow embedding from the N8N Academy portal without requiring
+						// a separate n8n login. The canvas operates in read-only mode
+						// driven entirely by postMessage from the Academy parent frame.
+						// Security: verify shared secret token AND that the parent frame
+						// is an allowed Academy origin — prevents unauthorized embeds.
+						const params = new URLSearchParams(window.location.search);
+						const expectedSecret = import.meta.env.VUE_ACADEMY_EMBED_SECRET ?? '';
+						const allowedOrigins = (
+							import.meta.env.VUE_ACADEMY_ALLOWED_ORIGINS ?? 'http://localhost:8081'
+						).split(' ');
+						// document.referrer gives the parent frame's origin reliably across all browsers
+						// (ancestorOrigins is not supported in Firefox)
+						const parentOrigin = document.referrer ? new URL(document.referrer).origin : '';
+						const originOk = allowedOrigins.some((o) => o === parentOrigin);
+						// Token check: required only when secret is configured.
+						// If VUE_ACADEMY_EMBED_SECRET is not set, origin check alone is sufficient.
+						const tokenOk = expectedSecret === '' || params.get('token') === expectedSecret;
+						const isAcademyEmbed = params.get('source') === 'academy' && originOk && tokenOk;
+						return settingsStore.isPreviewMode || isAcademyEmbed;
 					},
 				},
 			},

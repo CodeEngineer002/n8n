@@ -300,7 +300,9 @@ export class Server extends AbstractServer {
 		const cacheOptions = inE2ETests || inDevelopment ? {} : { maxAge };
 		const { staticCacheDir } = Container.get(InstanceSettings);
 
-		// Protect type files with authentication regardless of UI availability
+		// Type files: allow unauthenticated access so the Academy canvas embed
+		// (iframe with source=academy) can load node icons without a login session.
+		// These files contain no sensitive data — only node/credential type definitions.
 		const authService = Container.get(AuthService);
 		const protectedTypeFiles = [
 			'/types/nodes.json',
@@ -310,7 +312,11 @@ export class Server extends AbstractServer {
 		protectedTypeFiles.forEach((path) => {
 			this.app.get(
 				path,
-				authService.createAuthMiddleware({ allowSkipMFA: true, allowSkipPreviewAuth: true }),
+				authService.createAuthMiddleware({
+					allowSkipMFA: true,
+					allowSkipPreviewAuth: true,
+					allowUnauthenticated: true,
+				}),
 				async (_, res: express.Response) => {
 					res.setHeader('Cache-Control', 'no-cache, must-revalidate');
 					res.sendFile(path.substring(1), {

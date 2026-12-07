@@ -1163,18 +1163,20 @@ export class SourceControlImportService {
 
 		await Promise.all(
 			mappedFolders.folders.map(async (folder) => {
-				const folderCopy = this.folderRepository.create({
-					id: folder.id,
-					name: folder.name,
-					homeProject: {
-						id: projects.find((p) => p.id === folder.homeProjectId)?.id ?? personalProject.id,
-					},
-				});
+				const homeProjectId =
+					projects.find((p) => p.id === folder.homeProjectId)?.id ?? personalProject.id;
 
-				await this.folderRepository.upsert(folderCopy, {
-					skipUpdateIfNoValuesChanged: true,
-					conflictPaths: { id: true },
-				});
+				await this.folderRepository.upsert(
+					{
+						id: folder.id,
+						name: folder.name,
+						homeProject: { id: homeProjectId } as any,
+					} as any,
+					{
+						skipUpdateIfNoValuesChanged: true,
+						conflictPaths: { id: true },
+					},
+				);
 			}),
 		);
 

@@ -289,7 +289,14 @@ const isReadOnlyEnvironment = computed(() => {
 });
 const isNDVV2 = computed(() => true);
 
+// Academy Connect Nodes exercise: editable embed overrides read-only checks
+const _isAcademyEditableEmbed = (() => {
+	const params = new URLSearchParams(window.location.search);
+	return params.get('source') === 'academy' && params.get('editable') === 'true';
+})();
+
 const isCanvasReadOnly = computed(() => {
+	if (_isAcademyEditableEmbed) return false;
 	return (
 		isDemoRoute.value ||
 		isReadOnlyEnvironment.value ||
@@ -441,6 +448,7 @@ function onRevertNodePosition({ nodeName, position }: { nodeName: string; positi
 }
 
 function onDeleteNode(id: string) {
+	if (_isAcademyEditableEmbed) return;
 	const matchedFallbackNode = fallbackNodes.value.findIndex((node) => node.id === id);
 	if (matchedFallbackNode >= 0) {
 		fallbackNodes.value.splice(matchedFallbackNode, 1);
@@ -450,6 +458,7 @@ function onDeleteNode(id: string) {
 }
 
 function onDeleteNodes(ids: string[]) {
+	if (_isAcademyEditableEmbed) return;
 	deleteNodes(ids);
 }
 
@@ -480,6 +489,13 @@ function onToggleNodesDisabled(ids: string[]) {
 function onClickNode(_id: string, event: VueFlowXYPosition) {
 	lastClickPosition.value = [event.x, event.y];
 	closeNodeCreator();
+
+	// When embedded in Academy, send a single-click event so Academy can show
+	// its NodeDetailPanel without touching the double-click NDV behaviour.
+	if (isAcademyEmbed() && window.parent) {
+		const nodeName = workflowDocumentStore?.value?.getNodeById(_id)?.name ?? '';
+		window.parent.postMessage(JSON.stringify({ command: 'nodeClick', nodeId: _id, nodeName }), '*');
+	}
 }
 
 function onSetNodeActivated(id: string, event?: MouseEvent) {
@@ -1350,11 +1366,14 @@ function checkIfEditingIsAllowed(): boolean {
 		return false;
 	}
 
-	if (!(workflowPermissions.value.update ?? projectPermissions.value.workflow.update)) {
+	if (
+		!_isAcademyEditableEmbed &&
+		!(workflowPermissions.value.update ?? projectPermissions.value.workflow.update)
+	) {
 		return false;
 	}
 
-	if (collaborationStore.shouldBeReadOnly) {
+	if (!_isAcademyEditableEmbed && collaborationStore.shouldBeReadOnly) {
 		return false;
 	}
 
@@ -1439,6 +1458,11 @@ function selectNodes(ids: string[]) {
 function onClickPane(position: VueFlowXYPosition) {
 	lastClickPosition.value = [position.x, position.y];
 	onSetNodeSelected();
+
+	// Notify Academy embed that the pane was clicked (no node selected).
+	if (isAcademyEmbed() && window.parent) {
+		window.parent.postMessage(JSON.stringify({ command: 'paneClick' }), '*');
+	}
 }
 
 function onSelectionEnd(position: VueFlowXYPosition) {
@@ -1704,8 +1728,134 @@ onBeforeRouteLeave(async (to, from, next) => {
  * Lifecycle
  */
 
+// ── Academy embed guard ────────────────────────────────────────────────────
+// Returns true only when ALL three conditions are met:
+//   1. ?source=academy param present
+//   2. ?token matches the shared secret from env
+//   3. Parent frame origin is in the allowed origins list
+// Evaluated once and cached — URL params don't change after mount.
+const _isAcademyEmbedCache = (() => {
+	const params = new URLSearchParams(window.location.search);
+	const expectedSecret = import.meta.env.VUE_ACADEMY_EMBED_SECRET ?? '';
+	const allowedOrigins = (
+		import.meta.env.VUE_ACADEMY_ALLOWED_ORIGINS ?? 'http://localhost:8081'
+	).split(' ');
+	// document.referrer is cross-browser reliable (ancestorOrigins not supported in Firefox)
+	const parentOrigin = document.referrer ? new URL(document.referrer).origin : '';
+	const originOk = allowedOrigins.some((o) => o === parentOrigin);
+	// Token check: required only when secret is configured.
+	// If VUE_ACADEMY_EMBED_SECRET is not set, origin check alone is sufficient.
+	const tokenOk = expectedSecret === '' || params.get('token') === expectedSecret;
+	return params.get('source') === 'academy' && originOk && tokenOk;
+})();
+function isAcademyEmbed() {
+	return _isAcademyEmbedCache;
+}
+
+// ── Academy gamification: node state highlighting ──────────────────────────
+// Receives { command: 'setNodeStates', states: [{nodeId: string, state: 'completed'|'pending'|'none'}] }
+// where nodeId is the n8n node NAME. Injects a <style> tag with CSS that
+// applies a green glow for completed nodes and an amber pulse for pending nodes.
+// Only active when embedded via ?source=academy.
+
+const academyStyleEl = ref<HTMLStyleElement | null>(null);
+
+function buildAcademyNodeCSS(states: Array<{ nodeId: string; state: string }>): string {
+	const lines: string[] = [
+		// Keyframe for the pending pulse animation
+		`@keyframes academy-pulse {
+			0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0.55), 0 0 0 2px rgba(245,158,11,0.35); }
+			50%       { box-shadow: 0 0 0 5px rgba(245,158,11,0),   0 0 0 2px rgba(245,158,11,0.35); }
+		}`,
+	];
+
+	let firstPending = true;
+	for (const { nodeId, state } of states) {
+		if (state === 'none') continue;
+		// Escape special CSS characters in node names
+		const escaped = CSS.escape(nodeId);
+		if (state === 'completed') {
+			lines.push(
+				`[data-node-name="${escaped}"] .vue-flow__node-default,
+				[data-node-name="${escaped}"] .vue-flow__node-n8n-sticky,
+				[data-node-name="${escaped}"] > div:first-child {
+					outline: 2px solid rgba(52,211,153,0.75) !important;
+					box-shadow: 0 0 10px 2px rgba(52,211,153,0.30) !important;
+					border-radius: 12px;
+				}`,
+			);
+		} else if (state === 'pending') {
+			if (firstPending) {
+				// Only the first pending node gets the animated pulse (avoid noise)
+				lines.push(
+					`[data-node-name="${escaped}"] .vue-flow__node-default,
+					[data-node-name="${escaped}"] .vue-flow__node-n8n-sticky,
+					[data-node-name="${escaped}"] > div:first-child {
+						outline: 2px solid rgba(245,158,11,0.60) !important;
+						border-radius: 12px;
+						animation: academy-pulse 2s ease-in-out infinite;
+					}`,
+				);
+				firstPending = false;
+			} else {
+				lines.push(
+					`[data-node-name="${escaped}"] .vue-flow__node-default,
+					[data-node-name="${escaped}"] .vue-flow__node-n8n-sticky,
+					[data-node-name="${escaped}"] > div:first-child {
+						outline: 2px solid rgba(245,158,11,0.35) !important;
+						border-radius: 12px;
+					}`,
+				);
+			}
+		} else if (state === 'selected') {
+			lines.push(
+				`[data-node-name="${escaped}"] .vue-flow__node-default,
+				[data-node-name="${escaped}"] .vue-flow__node-n8n-sticky,
+				[data-node-name="${escaped}"] > div:first-child {
+					outline: 2px solid rgba(255,106,61,0.85) !important;
+					box-shadow: 0 0 14px 3px rgba(255,106,61,0.25) !important;
+					border-radius: 12px;
+				}`,
+			);
+		}
+	}
+	return lines.join('\n');
+}
+
+function applyAcademyNodeStates(states: Array<{ nodeId: string; state: string }>) {
+	if (!academyStyleEl.value) {
+		const el = document.createElement('style');
+		el.id = 'academy-node-states';
+		document.head.appendChild(el);
+		academyStyleEl.value = el;
+	}
+	academyStyleEl.value.textContent = buildAcademyNodeCSS(states);
+}
+
+function onAcademyMessage(event: MessageEvent) {
+	if (new URLSearchParams(window.location.search).get('source') !== 'academy') return;
+	let data: { command?: string; states?: Array<{ nodeId: string; state: string }> } | null = null;
+	try {
+		data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+	} catch {
+		return;
+	}
+	if (data?.command === 'setNodeStates' && Array.isArray(data.states)) {
+		applyAcademyNodeStates(data.states);
+	}
+	if (data?.command === 'getWorkflow') {
+		const nodes = workflowsStore.getNodes();
+		const connections = workflowsStore.allConnections;
+		window.parent.postMessage(JSON.stringify({ command: 'workflowData', nodes, connections }), '*');
+	}
+}
+
 onMounted(async () => {
 	documentTitle.reset();
+
+	if (isAcademyEmbed()) {
+		window.addEventListener('message', onAcademyMessage);
+	}
 
 	// Register callback for collaboration store to refresh canvas when workflow updates arrive
 	collaborationStore.setRefreshCanvasCallback(async (workflow) => {
@@ -1754,6 +1904,11 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+	if (isAcademyEmbed()) {
+		window.removeEventListener('message', onAcademyMessage);
+		academyStyleEl.value?.remove();
+		academyStyleEl.value = null;
+	}
 	uiStore.closeModal(WORKFLOW_SETTINGS_MODAL_KEY);
 	toast.clearAllStickyNotifications();
 	workflowDocumentStore?.value?.setViewport(viewportTransform.value);

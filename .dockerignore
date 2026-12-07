@@ -38,3 +38,16 @@
 !packages/@n8n/benchmark/**
 !packages/@n8n/typescript-config
 !packages/@n8n/typescript-config/**
+
+# ── Academy custom Dockerfile (root Dockerfile) ──────────────────────────────
+# Allow all packages source for the Academy monorepo build
+!turbo.json
+!packages/**
+# Exclude node_modules and build caches to keep context small
+packages/**/node_modules
+packages/**/.vite
+packages/**/.turbo
+packages/**/coverage
+packages/**/__tests__
+packages/**/*.test.ts
+packages/**/*.spec.ts

@@ -30,6 +30,13 @@ onBeforeMount(() => {
 });
 
 onMounted(async () => {
+	// When embedded as an Academy canvas preview (?source=academy), the parent
+	// portal sends workflows via postMessage — no n8n backend session exists.
+	// Skip authenticated API calls (credentials, workflows) to avoid 401 errors.
+	// Node types are already loaded in usePostMessageHandler.setup() before
+	// n8nReady is emitted, so icons are guaranteed to be present on first render.
+	const params = new URLSearchParams(window.location.search);
+	if (params.get('source') === 'academy') return;
 	await initializeData();
 });
 

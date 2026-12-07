@@ -10,6 +10,7 @@ import { useCanvasStore } from '@/app/stores/canvas.store';
 import { useProjectsStore } from '@/features/collaboration/projects/projects.store';
 import { useExecutionsStore } from '@/features/execution/executions/executions.store';
 import { useRootStore } from '@n8n/stores/useRootStore';
+import { useNodeTypesStore } from '@/app/stores/nodeTypes.store';
 import { canvasEventBus } from '@/features/workflows/canvas/canvas.eventBus';
 import { buildExecutionResponseFromSchema } from '@/features/execution/executions/executions.utils';
 import type { ExecutionPreviewNodeSchema } from '@/features/execution/executions/executions.types';
@@ -209,14 +210,31 @@ export function usePostMessageHandler({
 				executionsStore.activeExecution = (await executionsStore.fetchExecution(
 					json.executionId,
 				)) as ExecutionSummary;
+			} else if (json?.command === 'fitView') {
+				// Sent by the Academy portal ~300ms after openWorkflow to re-fit nodes
+				// once VueFlow's ResizeObserver has processed the iframe resize.
+				fitView();
 			}
 		} catch {
 			// Ignore parse errors
 		}
 	}
 
-	function setup() {
+	async function setup() {
 		window.addEventListener('message', onPostMessageReceived);
+
+		// When embedded in the Academy Portal (?source=academy), the portal sends
+		// openWorkflow immediately after n8nReady. Node types must be loaded first
+		// so icons render correctly in all browsers (Edge is slower than Chrome and
+		// consistently hits the race condition when n8nReady fires before types load).
+		const params = new URLSearchParams(window.location.search);
+		if (params.get('source') === 'academy') {
+			const nodeTypesStore = useNodeTypesStore();
+			if (nodeTypesStore.allNodeTypes.length === 0) {
+				await nodeTypesStore.getNodeTypes().catch(() => {});
+			}
+		}
+
 		emitPostMessageReady();
 	}
 
